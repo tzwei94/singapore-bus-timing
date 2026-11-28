@@ -23,6 +23,7 @@ class Widget:
             parent.children.append(self)
 
     def pack(self, **kwargs): pass
+    def bind(self, *args): pass
     def grid(self, **kwargs): pass
     def grid_columnconfigure(self, *args, **kwargs): pass
     def configure(self, **kwargs): self.options.update(kwargs)
@@ -100,23 +101,22 @@ class DisplayTests(unittest.TestCase):
             (app.panels[0], "Downstairs", "01012", "01013"),
             (app.panels[1], "Opposite", "01013", "01012"),
         ):
-            text = " ".join(w.cget("text") or "" for w in all_widgets(panel.frame))
-            self.assertIn(direction, text)
-            self.assertIn(code, text)
-            self.assertNotIn(other_code, text)
+            texts = [w.cget("text") for w in all_widgets(panel.frame)]
+            self.assertIn(direction, texts)
+            self.assertIn(code, texts)
+            self.assertNotIn(other_code, texts)
 
     def test_name_results_update_matching_panels_in_any_order(self):
         app, _, _ = self.app(("01012", "01013"))
         self.lookup.updates = [("01013", "Market East"), ("01012", "Market West")]
         app.poll_results()
-        for panel, code, name, other_name in (
-            (app.panels[0], "01012", "Market West", "Market East"),
-            (app.panels[1], "01013", "Market East", "Market West"),
+        for panel, code, heading in (
+            (app.panels[0], "01012", "Downstairs · Market West"),
+            (app.panels[1], "01013", "Opposite · Market East"),
         ):
-            text = " ".join(w.cget("text") or "" for w in all_widgets(panel.frame))
-            self.assertIn(name, text)
-            self.assertIn(code, text)
-            self.assertNotIn(other_name, text)
+            labels = {w.cget("text"): w for w in all_widgets(panel.frame)}
+            self.assertIn(heading, labels)
+            self.assertGreater(labels[heading].cget("font")[1], labels[code].cget("font")[1])
 
     def test_startup_settings_reach_stop_headers_and_countdown_widgets(self):
         settings = {
@@ -138,11 +138,11 @@ class DisplayTests(unittest.TestCase):
         ), patch.object(self.module, "PollingWorker", return_value=worker):
             self.assertEqual(self.module.main(), 0)
         widgets = list(all_widgets(root))
-        text = " ".join(w.cget("text") or "" for w in widgets)
-        self.assertIn("Home side · 01012", text)
-        self.assertIn("Across the road · 01013", text)
-        self.assertIn("My stop", text)
-        self.assertIn("Other stop", text)
+        texts = [w.cget("text") for w in widgets]
+        self.assertIn("Home side · My stop", texts)
+        self.assertIn("Across the road · Other stop", texts)
+        self.assertIn("01012", texts)
+        self.assertIn("01013", texts)
         countdown = next(w for w in widgets if w.cget("text") == "3m")
         self.assertEqual(countdown.cget("bg"), "#123456")
         self.assertEqual(countdown.cget("fg"), "#FEDCBA")
@@ -232,7 +232,7 @@ class DisplayTests(unittest.TestCase):
         cell = self.module.ArrivalCell(Widget())
         arrival = Arrival(datetime(2026, 10, 26, 3, 30, tzinfo=timezone.utc), "DD", 1)
         for minutes, background in (
-            (20, "#78D99A"), (8, "#78D99A"),
+            (20, "#FFFFFF"), (8, "#FFFFFF"),
             (7, "#79C9FF"), (5, "#79C9FF"),
             (4, "#FFD54F"), (3, "#FFD54F"),
             (2, "#FF4C4C"), (0, "#FF4C4C"),

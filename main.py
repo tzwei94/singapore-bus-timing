@@ -22,7 +22,7 @@ DEFAULT_STYLE = CountdownStyle()
 DEFAULT_STOP_LABELS = ("Downstairs", "Opposite")
 FONT_HEADER = ("Arial", 35, "bold")
 FONT_SECTION = ("Arial", 26, "bold")
-FONT_STOP_NAME = ("Arial", 15, "bold")
+FONT_STOP_CODE = ("Arial", 15, "bold")
 FONT_SERVICE = ("Arial", 24)
 FONT_TIME = ("Arial", 26, "bold")
 
@@ -88,17 +88,19 @@ def add_icon_legend(parent):
 class StopPanel:
     def __init__(self, parent, name, stop_code="", stop_name="", style=DEFAULT_STYLE):
         self.style = style
+        self.direction = name
         self.frame = Frame(parent, bg=BG_COLOR_MAIN)
         self.frame.pack(fill="x", pady=5)
         header = Frame(self.frame, bg=BG_COLOR_MAIN)
         header.pack(fill="x")
-        header.grid_columnconfigure(1, weight=1)
-        heading = f"{name} · {stop_code}" if stop_code else name
-        Label(header, text=heading, font=FONT_SECTION, bg=BG_COLOR_MAIN, wraplength=340, justify="left",
-              fg="#ffcc00").grid(row=0, column=0, rowspan=2, sticky="w")
-        self.name_label = Label(header, text=stop_name, font=FONT_STOP_NAME, bg=BG_COLOR_MAIN,
-                                fg="white", wraplength=400, justify="right")
-        self.name_label.grid(row=0, column=1, sticky="e")
+        header.grid_columnconfigure(0, weight=1)
+        self.heading_label = Label(header, font=FONT_SECTION, bg=BG_COLOR_MAIN, fg="#ffcc00",
+                                   width=1, padx=0, bd=0, anchor="w", justify="left")
+        self.heading_label.grid(row=0, column=0, rowspan=2, sticky="ew", padx=(0, 8))
+        self.heading_label.bind("<Configure>", self._wrap_heading)
+        self.set_stop_name(stop_name)
+        Label(header, text=stop_code, font=FONT_STOP_CODE, bg=BG_COLOR_MAIN,
+              fg="white").grid(row=0, column=1, sticky="e")
         self.status_label = Label(header, text="Loading...", font=("Arial", 11),
                                   bg=BG_COLOR_MAIN, fg="#bbbbbb")
         self.status_label.grid(row=1, column=1, sticky="e")
@@ -106,6 +108,13 @@ class StopPanel:
         self.body.pack(fill="x")
         self.body.grid_columnconfigure(0, weight=1)
         self.rows = {}
+
+    def set_stop_name(self, stop_name):
+        heading = f"{self.direction} · {stop_name}" if stop_name else self.direction
+        self.heading_label.config(text=heading)
+
+    def _wrap_heading(self, event):
+        self.heading_label.config(wraplength=event.width)
 
     def _create_row(self, service_no):
         frame = Frame(self.body, bg=BG_COLOR_MAIN)
@@ -182,7 +191,7 @@ class BusArrivalApp:
                 self.states[update.stop_index].apply(update)
             for code, name in self.name_lookup.drain():
                 for panel in self.panels_needing_names.pop(code, ()):
-                    panel.name_label.config(text=name)
+                    panel.set_stop_name(name)
         except Exception:
             LOGGER.exception("Unable to apply arrival update; the next poll will retry")
         finally:

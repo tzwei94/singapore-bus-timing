@@ -13,7 +13,7 @@ class CountdownStyleTests(unittest.TestCase):
         self.assertEqual(style.colors(2, "DD"), ("#FF4C4C", "#111827"))
         self.assertEqual(style.colors(4, "SD"), ("#FFD54F", "#111827"))
         self.assertEqual(style.colors(7, "DD"), ("#79C9FF", "#12442D"))
-        self.assertEqual(style.colors(8, "SD"), ("#78D99A", "#142B60"))
+        self.assertEqual(style.colors(8, "SD"), ("#FFFFFF", "#142B60"))
 
     def test_custom_thresholds_and_inks_follow_the_displayed_minutes(self):
         settings = {
@@ -23,7 +23,7 @@ class CountdownStyleTests(unittest.TestCase):
             "COUNTDOWN_RED_BG": "#AA0000",
             "COUNTDOWN_YELLOW_BG": "#FFFF00",
             "COUNTDOWN_BLUE_BG": "#0099FF",
-            "COUNTDOWN_GREEN_BG": "#00FF99",
+            "COUNTDOWN_WHITE_BG": "#00FF99",
             "COUNTDOWN_INK": "#111111",
             "SINGLE_DECK_INK": "#222222",
             "DOUBLE_DECK_INK": "#333333",
@@ -47,7 +47,18 @@ class CountdownStyleTests(unittest.TestCase):
             style = CountdownStyle.from_env()
         self.assertEqual(style.colors(5, "DD")[0].lower(), "#abcdef")
         self.assertEqual(style.colors(4, "DD"), ("#FFD54F", "#111827"))
-        self.assertEqual(style.colors(8, "DD"), ("#78D99A", "#12442D"))
+        self.assertEqual(style.colors(8, "DD"), ("#FFFFFF", "#12442D"))
+
+    def test_existing_green_band_settings_migrate_to_white(self):
+        for env, expected in (
+            ({"COUNTDOWN_GREEN_BG": "#78D99A"}, "#FFFFFF"),
+            ({"COUNTDOWN_GREEN_BG": " #78d99a "}, "#FFFFFF"),
+            ({"COUNTDOWN_GREEN_BG": "#91C7DB"}, "#91C7DB"),
+            ({"COUNTDOWN_GREEN_BG": "#91C7DB", "COUNTDOWN_WHITE_BG": "#78D99A"}, "#78D99A"),
+            ({"COUNTDOWN_GREEN_BG": "invalid", "COUNTDOWN_WHITE_BG": "#FAFAFA"}, "#FAFAFA"),
+        ):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(CountdownStyle.from_env().colors(8, "DD"), (expected, "#12442D"))
 
     def test_invalid_settings_identify_the_key_without_echoing_the_value(self):
         for key, value in (
@@ -58,6 +69,7 @@ class CountdownStyleTests(unittest.TestCase):
             ("YELLOW_MAX_MINUTES", "private-example"),
             ("COUNTDOWN_BLUE_BG", "#12F"),
             ("DOUBLE_DECK_INK", "abcdef"),
+            ("COUNTDOWN_WHITE_BG", "private-example"),
             ("COUNTDOWN_GREEN_BG", "private-example"),
         ):
             with self.subTest(key=key, value=value), patch.dict(os.environ, {key: value}, clear=True):
