@@ -8,7 +8,9 @@ from tkinter import Canvas, Frame, Label, Tk
 from dotenv import load_dotenv
 
 from bus_data import PollingWorker, StopState
+from display_settings import CountdownStyle
 from icons import draw_bus_icon, draw_source_icon
+from stop_names import StopNameLookup
 
 LOGGER = logging.getLogger(__name__)
 WINDOW_TITLE = "Bus Arrival Times"
@@ -16,14 +18,18 @@ WINDOW_SIZE = "800x480"
 BG_COLOR_MAIN = "#333333"
 BG_COLOR_HEADER = "#444444"
 BG_COLOR_CELL = "#f0f0f0"
+DEFAULT_STYLE = CountdownStyle()
+DEFAULT_STOP_LABELS = ("Downstairs", "Opposite")
 FONT_HEADER = ("Arial", 35, "bold")
 FONT_SECTION = ("Arial", 26, "bold")
+FONT_STOP_NAME = ("Arial", 15, "bold")
 FONT_SERVICE = ("Arial", 24)
 FONT_TIME = ("Arial", 26, "bold")
 
 
 class ArrivalCell:
-    def __init__(self, parent):
+    def __init__(self, parent, style=DEFAULT_STYLE):
+        self.style = style
         self.frame = Frame(parent, bg=BG_COLOR_CELL)
         self.content = Frame(self.frame, bg=BG_COLOR_CELL)
         self.content.pack(anchor="center", pady=2)
@@ -46,11 +52,7 @@ class ArrivalCell:
             text = str(minutes) + "m"
             bus_type = arrival.bus_type
             source = {0: "scheduled", 1: "location"}.get(arrival.monitored, "unknown")
-            fg = {"SD": "#0000ff", "DD": "#008000"}.get(bus_type, "#000000")
-            if minutes <= 2:
-                bg, fg = "#FF4C4C", "white"
-            elif minutes <= 4:
-                bg, fg = "#FFA500", "black"
+            bg, fg = self.style.colors(minutes, bus_type)
         appearance = (text, bg, fg, bus_type, source)
         if appearance == self.appearance:
             return
@@ -84,16 +86,22 @@ def add_icon_legend(parent):
 
 
 class StopPanel:
-    def __init__(self, parent, name):
+    def __init__(self, parent, name, stop_code="", stop_name="", style=DEFAULT_STYLE):
+        self.style = style
         self.frame = Frame(parent, bg=BG_COLOR_MAIN)
         self.frame.pack(fill="x", pady=5)
         header = Frame(self.frame, bg=BG_COLOR_MAIN)
         header.pack(fill="x")
-        Label(header, text=name, font=FONT_SECTION, bg=BG_COLOR_MAIN,
-              fg="#ffcc00").pack(side="left")
+        header.grid_columnconfigure(1, weight=1)
+        heading = f"{name} · {stop_code}" if stop_code else name
+        Label(header, text=heading, font=FONT_SECTION, bg=BG_COLOR_MAIN, wraplength=340, justify="left",
+              fg="#ffcc00").grid(row=0, column=0, rowspan=2, sticky="w")
+        self.name_label = Label(header, text=stop_name, font=FONT_STOP_NAME, bg=BG_COLOR_MAIN,
+                                fg="white", wraplength=400, justify="right")
+        self.name_label.grid(row=0, column=1, sticky="e")
         self.status_label = Label(header, text="Loading...", font=("Arial", 11),
                                   bg=BG_COLOR_MAIN, fg="#bbbbbb")
-        self.status_label.pack(side="right")
+        self.status_label.grid(row=1, column=1, sticky="e")
         self.body = Frame(self.frame, bg=BG_COLOR_MAIN)
         self.body.pack(fill="x")
         self.body.grid_columnconfigure(0, weight=1)
@@ -106,7 +114,7 @@ class StopPanel:
         cells = []
         for column in range(1, 4):
             frame.grid_columnconfigure(column, weight=1)
-            cell = ArrivalCell(frame)
+            cell = ArrivalCell(frame, self.style)
             cell.frame.grid(row=0, column=column, sticky="ew")
             cells.append(cell)
         self.rows[service_no] = (frame, cells)
@@ -129,9 +137,11 @@ class StopPanel:
 
 
 class BusArrivalApp:
-    def __init__(self, root, api_key, stop_codes, *, worker=None):
+    def __init__(self, root, api_key, stop_codes, *, worker=None, stop_names=("", ""),
+                 stop_labels=DEFAULT_STOP_LABELS, name_lookup=None, style=DEFAULT_STYLE):
         self.root = root
         self.closed = False
+        stop_codes = tuple(stop_codes)
         self.worker = worker if worker is not None else PollingWorker(api_key, stop_codes)
         self.states = [StopState(), StopState()]
         root.title(WINDOW_TITLE)
@@ -149,8 +159,18 @@ class BusArrivalApp:
         add_icon_legend(root)
         content = Frame(root, bg=BG_COLOR_MAIN)
         content.pack(expand=True, fill="both", padx=12, pady=5)
-        self.panels = [StopPanel(content, name) for name in ("Downstairs", "Opposite")]
+        self.panels = []
+        self.panels_needing_names = {}
+        for direction, code, stop_name in zip(stop_labels, stop_codes, stop_names):
+            stop_name = stop_name.strip()
+            panel = StopPanel(content, direction, code, stop_name, style)
+            self.panels.append(panel)
+            if not stop_name:
+                self.panels_needing_names.setdefault(code, []).append(panel)
+        self.name_lookup = (name_lookup if name_lookup is not None
+                            else StopNameLookup(api_key, self.panels_needing_names))
         self.worker.start()
+        self.name_lookup.start()
         self.poll_results()
         self.tick()
 
@@ -160,6 +180,9 @@ class BusArrivalApp:
         try:
             for update in self.worker.drain():
                 self.states[update.stop_index].apply(update)
+            for code, name in self.name_lookup.drain():
+                for panel in self.panels_needing_names.pop(code, ()):
+                    panel.name_label.config(text=name)
         except Exception:
             LOGGER.exception("Unable to apply arrival update; the next poll will retry")
         finally:
@@ -190,6 +213,7 @@ class BusArrivalApp:
         if not self.closed:
             self.closed = True
             self.worker.stop()
+            self.name_lookup.stop()
             self.root.destroy()
 
 
@@ -203,8 +227,17 @@ def main():
     if missing:
         LOGGER.error("Missing configuration: %s", ", ".join(missing))
         return 2
+    try:
+        style = CountdownStyle.from_env()
+    except ValueError as error:
+        LOGGER.error("Invalid countdown settings: %s", error)
+        return 2
+    stop_names = (os.getenv("BUS_STOP_NAME_A", ""), os.getenv("BUS_STOP_NAME_B", ""))
+    stop_labels = tuple(os.getenv(key, "").strip() or default for key, default in
+                        zip(("BUS_STOP_LABEL_A", "BUS_STOP_LABEL_B"), DEFAULT_STOP_LABELS))
     root = Tk()
-    app = BusArrivalApp(root, values[0], values[1:])
+    app = BusArrivalApp(root, values[0], values[1:], stop_names=stop_names, stop_labels=stop_labels,
+                        style=style)
     try:
         root.mainloop()
     finally:
